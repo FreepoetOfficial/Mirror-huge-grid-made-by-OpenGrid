@@ -1,5 +1,11 @@
 # Mirror — A 24×32 Interactive Light Wall Made from 12 OpenGrid Boards
 
+## Where to buy
+
+Available from the FREEPOET store:
+
+- [OpenGrid - Kits](https://freepoet.co.uk/products/opengrid-kits)
+
 ## Demo videos
 
 | Basic camera-to-light mapping | Interactive key-triggered ripples |
