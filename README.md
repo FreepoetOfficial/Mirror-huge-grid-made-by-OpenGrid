@@ -289,11 +289,11 @@ Keep that SSH session open and browse to `http://127.0.0.1:8080/`. Do not open `
 
 ## OpenGrid protocol implementation
 
-The driver uses official protocol version `0x02` and supports addresses `0x20` through `0x2F`.
+The driver uses official protocol versions `0x02` and `0x03` and supports addresses `0x20` through `0x2F`.
 
 | Purpose | Register/command |
 |---|---:|
-| Protocol version | `0x00`, expected value `0x02` |
+| Protocol version | `0x00`, expected value `0x02` or `0x03` |
 | Device-reported I²C address | `0x01` |
 | Key/LED count, low and high bytes | `0x02`, `0x03` |
 | Flush buffered LED data to the display | `0x13` |
