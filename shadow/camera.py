@@ -151,13 +151,17 @@ def create_camera(config: dict) -> CameraSource:
     if mode in {"auto", "picamera2"}:
         try:
             return Picamera2Source(width, height, fps)
-        except Exception:
+        except Exception as exc:
             if mode == "picamera2":
                 raise
+            logging.warning("Picamera2 unavailable: %s", exc)
     if mode in {"auto", "opencv"}:
         try:
             return OpenCVCameraSource(int(config.get("index", 0)), width, height, fps)
-        except Exception:
+        except Exception as exc:
             if mode == "opencv":
                 raise
+            logging.warning("OpenCV camera unavailable: %s", exc)
+    if mode != "synthetic":
+        logging.warning("No camera found; showing the generated test scene instead")
     return SyntheticSource(width, height, fps)

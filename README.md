@@ -269,7 +269,7 @@ Change `"enabled": false` to `"enabled": true`, save it, and restart:
 sudo systemctl restart opengrid-shadow
 ```
 
-One or two missing boards do not intentionally prevent the remaining boards from operating. A failed board is marked offline and retried at the configured interval. However, the application reports a hardware error until all configured addresses are available.
+One or two missing boards do not intentionally prevent the remaining boards from operating. A failed board is marked offline and retried at the configured interval. However, the application reports a hardware error, in the web page and in the service log, until all configured addresses are available.
 
 ## Web preview
 
@@ -289,11 +289,11 @@ Keep that SSH session open and browse to `http://127.0.0.1:8080/`. Do not open `
 
 ## OpenGrid protocol implementation
 
-The driver uses official protocol version `0x02` and supports addresses `0x20` through `0x2F`.
+The driver uses official protocol versions `0x02` and `0x03` and supports addresses `0x20` through `0x2F`.
 
 | Purpose | Register/command |
 |---|---:|
-| Protocol version | `0x00`, expected value `0x02` |
+| Protocol version | `0x00`, expected value `0x02` or `0x03` |
 | Device-reported I²C address | `0x01` |
 | Key/LED count, low and high bytes | `0x02`, `0x03` |
 | Flush buffered LED data to the display | `0x13` |
@@ -357,7 +357,7 @@ systemctl is-enabled opengrid-shadow opengrid-thermal-guard
 systemctl is-active opengrid-shadow opengrid-thermal-guard
 ```
 
-At 75°C the thermal guard stops the main application. It restarts it after the Pi cools to 65°C. The 10°C hysteresis prevents rapid cycling. Software protection is not a replacement for a heatsink, fan, ventilation, and stable power.
+At 75°C the thermal guard stops the main application. It restarts it after the Pi cools to 65°C. The 10°C hysteresis prevents rapid cycling. If you start the application by hand while it is paused, the guard monitors it again and stops it if the Pi is still at 75°C or above. Software protection is not a replacement for a heatsink, fan, ventilation, and stable power.
 
 Useful commands:
 
@@ -391,7 +391,7 @@ python -m unittest discover -s tests -v
 python -m compileall -q app.py thermal_guard.py shadow tests
 ```
 
-The 20-test suite covers the exact layout, official column-major packing, board rotation, split I²C writes, key reads, key coordinates, ripple rendering, silhouette quality, brightness levels, exposure compensation, subject selection, stationary residual rebasing, recalibration, and thermal hysteresis.
+The test suite covers the exact layout, official column-major packing, board rotation, split I²C writes, key reads, key coordinates, ripple rendering, silhouette quality, brightness levels, exposure compensation, subject selection, stationary residual rebasing, recalibration, protocol versions, partial board failures, settings validation, and thermal protection.
 
 This project has been verified on a Raspberry Pi 4B 1 GB with twelve official OpenGrid boards, a 400 kHz I²C bus, and approximately 12 FPS camera operation.
 

@@ -12,6 +12,7 @@ from shadow.ripple import RippleEngine
 class NullOutput:
     name = "web-only"
     active_ripple_count = 0
+    last_error = ""
 
     def send(self, levels: np.ndarray) -> np.ndarray:
         return np.asarray(levels).copy()
@@ -31,12 +32,12 @@ class BoardPlacement:
 class I2COpenGridOutput:
     """Drive official FREEPOET keypad firmware directly over one I2C bus.
 
-    Protocol 0x02 uses packed brightness writes at register 0x17 followed by
+    Protocols 0x02 and 0x03 use packed brightness writes at register 0x17 followed by
     register 0x13 to display the buffered frame. Each board contributes its
     first 8x8 (64-key) LED block.
     """
 
-    PROTOCOL_VERSION = 0x02
+    SUPPORTED_PROTOCOL_VERSIONS = (0x02, 0x03)
     REG_PROTOCOL_VERSION = 0x00
     REG_DEVICE_ADDRESS = 0x01
     REG_KEY_COUNT_LOW = 0x02
@@ -69,7 +70,9 @@ class I2COpenGridOutput:
         self._bus = SMBus(self._bus_number)
         self._lock = threading.Lock()
         self._online: set[int] = set()
+        self.last_error = ""
         self._retry_after = {item.address: 0.0 for item in self._placements}
+        self._failure_reasons: dict[int, str] = {}
         self._last_frames: dict[int, bytes] = {}
         self._key_states = {
             item.address: np.zeros(self.BOARD_PIXELS, dtype=np.bool_) for item in self._placements
@@ -172,8 +175,11 @@ class I2COpenGridOutput:
         key_count_low = self._read_register(address, self.REG_KEY_COUNT_LOW)[0]
         key_count_high = self._read_register(address, self.REG_KEY_COUNT_HIGH)[0]
         key_count = key_count_low | (key_count_high << 8)
-        if protocol != self.PROTOCOL_VERSION:
-            raise RuntimeError(f"0x{address:02X} protocol is 0x{protocol:02X}, expected 0x02")
+        if protocol not in self.SUPPORTED_PROTOCOL_VERSIONS:
+            expected = " or ".join(f"0x{v:02X}" for v in self.SUPPORTED_PROTOCOL_VERSIONS)
+            raise RuntimeError(
+                f"0x{address:02X} protocol is 0x{protocol:02X}, expected {expected}"
+            )
         if reported_address != address:
             raise RuntimeError(
                 f"0x{address:02X} reports address 0x{reported_address:02X}; check address links"
@@ -209,7 +215,7 @@ class I2COpenGridOutput:
             placement.row * cls.BOARD_SIZE + logical_y,
         )
 
-    def _poll_keys(self, now: float, failures: list[str]) -> None:
+    def _poll_keys(self, now: float, failures: list[tuple[int, str]]) -> None:
         count = len(self._placements)
         for offset in range(self._key_boards_per_frame):
             placement = self._placements[(self._key_poll_cursor + offset) % count]
@@ -231,7 +237,7 @@ class I2COpenGridOutput:
                 self._online.discard(address)
                 self._last_frames.pop(address, None)
                 self._retry_after[address] = now + self._retry_seconds
-                failures.append(f"0x{address:02X} key read ({exc})")
+                failures.append((address, f"key read: {exc}"))
         self._key_poll_cursor = (self._key_poll_cursor + self._key_boards_per_frame) % count
 
     def _send_board(self, address: int, packed: bytes) -> None:
@@ -253,6 +259,11 @@ class I2COpenGridOutput:
         self._write(address, bytes((self.REG_LED_SHOW,)))
 
     def send(self, levels: np.ndarray) -> np.ndarray:
+        """Show a frame and return it as displayed, ripples included.
+
+        A missing board does not affect the others. `last_error` describes the
+        boards that failed in this frame and is empty when all are working.
+        """
         source = np.asarray(levels)
         if source.ndim != 2 or source.shape != self._expected_shape:
             got = "x".join(str(value) for value in reversed(source.shape))
@@ -262,7 +273,7 @@ class I2COpenGridOutput:
             )
 
         now = time.monotonic()
-        failures: list[str] = []
+        failures: list[tuple[int, str]] = []
         with self._lock:
             for placement in self._placements:
                 address = placement.address
@@ -272,7 +283,7 @@ class I2COpenGridOutput:
                     self._connect(address)
                 except (OSError, RuntimeError) as exc:
                     self._retry_after[address] = now + self._retry_seconds
-                    failures.append(f"0x{address:02X} ({exc})")
+                    failures.append((address, str(exc)))
 
             self._poll_keys(now, failures)
             display = self._ripple.render(source, now)
@@ -280,7 +291,7 @@ class I2COpenGridOutput:
                 address = placement.address
                 try:
                     if address not in self._online:
-                        failures.append(f"0x{address:02X}")
+                        failures.append((address, ""))
                         continue
 
                     packed = self._pack_board(self.board_levels(display, placement))
@@ -291,11 +302,24 @@ class I2COpenGridOutput:
                     self._online.discard(address)
                     self._last_frames.pop(address, None)
                     self._retry_after[address] = now + self._retry_seconds
-                    failures.append(f"0x{address:02X} ({exc})")
+                    failures.append((address, str(exc)))
 
-        if failures:
-            raise RuntimeError("OpenGrid boards unavailable: " + ", ".join(failures))
+        self._report_failures(failures)
         return display
+
+    def _report_failures(self, failures: list[tuple[int, str]]) -> None:
+        for address, reason in failures:
+            if reason:
+                self._failure_reasons[address] = reason
+        for address in self._online:
+            self._failure_reasons.pop(address, None)
+        failed = sorted({address for address, _ in failures})
+        self.last_error = ""
+        if failed:
+            self.last_error = "OpenGrid boards unavailable: " + ", ".join(
+                f"0x{address:02X} ({self._failure_reasons.get(address, 'offline')})"
+                for address in failed
+            )
 
     def close(self) -> None:
         with self._lock:
