@@ -82,6 +82,27 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(writes[1][1][:3], bytes((0x17, 58, 6)))
         self.assertEqual(writes[2], (0x28, bytes((0x13,))))
 
+    def _connect_with_protocol(self, protocol):
+        output = object.__new__(I2COpenGridOutput)
+        output._online = set()
+        output._last_frames = {}
+        output._key_states = {0x2F: np.zeros(64, dtype=np.bool_)}
+        registers = {0x00: protocol, 0x01: 0x2F, 0x02: 128, 0x03: 0}
+        output._read_register = lambda address, register, length=1: bytes([registers[register]])
+        output._connect(0x2F)
+        return output
+
+    def test_connect_accepts_supported_protocol_versions(self):
+        for protocol in (0x02, 0x03):
+            with self.subTest(protocol=protocol):
+                self.assertIn(0x2F, self._connect_with_protocol(protocol)._online)
+
+    def test_connect_rejects_unknown_protocol_versions(self):
+        for protocol in (0x01, 0x04):
+            with self.subTest(protocol=protocol):
+                with self.assertRaisesRegex(RuntimeError, "expected 0x02 or 0x03"):
+                    self._connect_with_protocol(protocol)
+
     def test_key_coordinates_follow_board_rotation_and_position(self):
         placement = BoardPlacement(0x28, row=1, column=2, rotation=270)
         self.assertEqual(I2COpenGridOutput.key_to_global(placement, 0), (23, 8))

@@ -31,12 +31,12 @@ class BoardPlacement:
 class I2COpenGridOutput:
     """Drive official FREEPOET keypad firmware directly over one I2C bus.
 
-    Protocol 0x02 uses packed brightness writes at register 0x17 followed by
+    Protocols 0x02 and 0x03 use packed brightness writes at register 0x17 followed by
     register 0x13 to display the buffered frame. Each board contributes its
     first 8x8 (64-key) LED block.
     """
 
-    PROTOCOL_VERSION = 0x02
+    SUPPORTED_PROTOCOL_VERSIONS = (0x02, 0x03)
     REG_PROTOCOL_VERSION = 0x00
     REG_DEVICE_ADDRESS = 0x01
     REG_KEY_COUNT_LOW = 0x02
@@ -172,8 +172,11 @@ class I2COpenGridOutput:
         key_count_low = self._read_register(address, self.REG_KEY_COUNT_LOW)[0]
         key_count_high = self._read_register(address, self.REG_KEY_COUNT_HIGH)[0]
         key_count = key_count_low | (key_count_high << 8)
-        if protocol != self.PROTOCOL_VERSION:
-            raise RuntimeError(f"0x{address:02X} protocol is 0x{protocol:02X}, expected 0x02")
+        if protocol not in self.SUPPORTED_PROTOCOL_VERSIONS:
+            expected = " or ".join(f"0x{v:02X}" for v in self.SUPPORTED_PROTOCOL_VERSIONS)
+            raise RuntimeError(
+                f"0x{address:02X} protocol is 0x{protocol:02X}, expected {expected}"
+            )
         if reported_address != address:
             raise RuntimeError(
                 f"0x{address:02X} reports address 0x{reported_address:02X}; check address links"
