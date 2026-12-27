@@ -1,5 +1,8 @@
 const WIDTH = 24;
 const HEIGHT = 32;
+const messageElement = document.getElementById("message");
+const defaultMessage = messageElement.textContent;
+let showingHardwareError = false;
 const canvas = document.getElementById("ledCanvas");
 const context = canvas.getContext("2d");
 let levels = new Uint8Array(WIDTH * HEIGHT);
@@ -70,7 +73,11 @@ function updateStatus(data) {
     statusText.textContent = "等待参与者";
   }
   if (data.hardware_error) {
-    document.getElementById("message").textContent = `灯板输出错误：${data.hardware_error}`;
+    messageElement.textContent = `灯板输出错误：${data.hardware_error}`;
+    showingHardwareError = true;
+  } else if (showingHardwareError) {
+    messageElement.textContent = defaultMessage;
+    showingHardwareError = false;
   }
 }
 
@@ -125,8 +132,13 @@ document.getElementById("demoButton").addEventListener("click", (event) => {
 document.getElementById("calibrateButton").addEventListener("click", async () => {
   demoEnabled = false;
   document.getElementById("demoButton").textContent = "测试动画";
-  await fetch("/api/recalibrate", { method: "POST" });
-  document.getElementById("message").textContent = "正在重新采集空场背景，请暂时离开画面。";
+  try {
+    const response = await fetch("/api/recalibrate", { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    messageElement.textContent = "正在重新采集空场背景，请暂时离开画面。";
+  } catch (error) {
+    messageElement.textContent = `重新采集失败：${error.message}`;
+  }
 });
 
 const bindings = [

@@ -1,7 +1,9 @@
+import threading
 import unittest
 
 import numpy as np
 
+from shadow.config import load_config
 from shadow.output import BoardPlacement, I2COpenGridOutput
 from shadow.processor import SilhouetteProcessor
 from shadow.ripple import RippleEngine
@@ -81,6 +83,53 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(writes[0][1][:3], bytes((0x17, 0, 58)))
         self.assertEqual(writes[1][1][:3], bytes((0x17, 58, 6)))
         self.assertEqual(writes[2], (0x28, bytes((0x13,))))
+
+    def test_missing_board_keeps_the_rest_running_and_is_reported(self):
+        output = object.__new__(I2COpenGridOutput)
+        output._placements = [BoardPlacement(0x2E, 0, 0), BoardPlacement(0x2F, 0, 1)]
+        output._expected_shape = (8, 16)
+        output._lock = threading.Lock()
+        output._online = {0x2F}
+        output._retry_seconds = 60.0
+        output._retry_after = {0x2E: 0.0, 0x2F: 0.0}
+        output._last_frames = {}
+        output._failure_reasons = {}
+        output._key_boards_per_frame = 0
+        output._key_poll_cursor = 0
+        output._ripple = RippleEngine(16, 8, {})
+        output.last_error = ""
+        sent = []
+        output._send_board = lambda address, packed: sent.append(address)
+
+        def refuse(address):
+            raise OSError("no answer")
+
+        output._connect = refuse
+        levels = np.full((8, 16), 7, dtype=np.uint8)
+        for _ in range(2):  # the reason stays visible between reconnect attempts
+            np.testing.assert_array_equal(output.send(levels), levels)
+            self.assertIn("0x2E (no answer)", output.last_error)
+            self.assertNotIn("0x2F", output.last_error)
+        self.assertEqual(sent, [0x2F])
+
+        output._online.add(0x2E)
+        output.send(levels)
+        self.assertEqual(output.last_error, "")
+
+    def test_invalid_settings_are_rejected_without_side_effects(self):
+        processor = SilhouetteProcessor(load_config(None)["processing"], 12)
+        before = dict(processor.config)
+        for values in (
+            {"rise_ms": 200, "threshold": "abc"},
+            {"gamma": float("nan")},
+            {"threshold": None},
+            {"mirror": "false"},
+        ):
+            with self.subTest(values=values):
+                with self.assertRaises((TypeError, ValueError)):
+                    processor.update_config(values)
+                self.assertEqual(processor.config, before)
+        self.assertEqual(processor.update_config({"rise_ms": 200})["rise_ms"], 200)
 
     def _connect_with_protocol(self, protocol):
         output = object.__new__(I2COpenGridOutput)

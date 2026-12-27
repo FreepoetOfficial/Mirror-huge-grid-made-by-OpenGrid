@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ from flask import Flask, Response, jsonify, request
 
 from shadow.camera import create_camera
 from shadow.config import load_config
-from shadow.output import create_output
+from shadow.output import NullOutput, create_output
 from shadow.processor import SilhouetteProcessor
 
 
@@ -61,8 +62,13 @@ def api_config():
     if processor is None:
         return jsonify({"error": "processor not ready"}), 503
     if request.method == "POST":
-        values = request.get_json(silent=True) or {}
-        return jsonify(processor.update_config(values))
+        values = request.get_json(silent=True)
+        if not isinstance(values, dict):
+            return jsonify({"error": "expected a JSON object"}), 400
+        try:
+            return jsonify(processor.update_config(values))
+        except (TypeError, ValueError, OverflowError) as exc:
+            return jsonify({"error": f"invalid setting: {exc}"}), 400
     return jsonify(dict(processor.config))
 
 
@@ -93,24 +99,30 @@ def processing_loop(config: dict) -> None:
         hardware = create_output(config["hardware"])
     except Exception as exc:
         logging.exception("Hardware output unavailable; continuing in web-only mode: %s", exc)
-        from shadow.output import NullOutput
-
         hardware = NullOutput()
 
     logging.info("Camera source: %s; output: %s", camera.name, hardware.name)
     frame_count = 0
     fps_started = time.monotonic()
     measured_fps = 0.0
+    hardware_error = ""
     try:
         while True:
             frame = camera.read()
             levels, status = processor.process(frame)
             display_levels = levels
+            previous_error = hardware_error
             try:
                 display_levels = hardware.send(levels)
-                hardware_error = ""
+                hardware_error = hardware.last_error
             except Exception as exc:
                 hardware_error = str(exc)
+            # Log changes only: a missing board would otherwise log every frame.
+            if hardware_error != previous_error:
+                if hardware_error:
+                    logging.warning("Hardware output: %s", hardware_error)
+                else:
+                    logging.info("Hardware output recovered")
 
             frame_count += 1
             now = time.monotonic()
@@ -146,6 +158,20 @@ def processing_loop(config: dict) -> None:
         hardware.close()
 
 
+def run_processing(config: dict) -> None:
+    """Run the camera loop and end the process if it fails.
+
+    Flask keeps the process alive after this thread dies, so systemd would see
+    a healthy service while the wall is frozen. Exiting lets it restart us.
+    """
+    try:
+        processing_loop(config)
+    except Exception:
+        logging.exception("Processing loop failed; exiting so the service can restart")
+        logging.shutdown()
+        os._exit(1)
+
+
 def main() -> None:
     global runtime_config
     parser = argparse.ArgumentParser(description="Realtime 24x32 OpenGrid silhouette server")
@@ -155,7 +181,7 @@ def main() -> None:
     runtime_config = load_config(args.config)
     if args.synthetic:
         runtime_config["camera"]["mode"] = "synthetic"
-    thread = threading.Thread(target=processing_loop, args=(runtime_config,), daemon=True)
+    thread = threading.Thread(target=run_processing, args=(runtime_config,), daemon=True)
     thread.start()
     web = runtime_config["web"]
     app.run(host=str(web["host"]), port=int(web["port"]), threaded=True, use_reloader=False)

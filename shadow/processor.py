@@ -60,51 +60,63 @@ class SilhouetteProcessor:
             "stationary_decay_multiplier",
         }
         with self._lock:
+            # Validate a copy, so a bad value cannot leave a half-updated config
+            # that breaks the processing loop.
+            config = dict(self.config)
             for key, value in values.items():
-                if key in allowed:
-                    self.config[key] = value
-            self.config["threshold"] = int(np.clip(int(self.config["threshold"]), 5, 120))
-            self.config["adaptive_threshold"] = bool(self.config.get("adaptive_threshold", True))
-            self.config["noise_sigma"] = float(
-                np.clip(float(self.config.get("noise_sigma", 6.0)), 1.0, 12.0)
+                if key not in allowed:
+                    continue
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError(f"{key} must be a finite number")
+                if key in {"mirror", "adaptive_threshold"} and not isinstance(value, bool):
+                    raise ValueError(f"{key} must be true or false")
+                config[key] = value
+            config["threshold"] = int(np.clip(int(config["threshold"]), 5, 120))
+            config["adaptive_threshold"] = bool(config.get("adaptive_threshold", True))
+            config["noise_sigma"] = float(
+                np.clip(float(config.get("noise_sigma", 6.0)), 1.0, 12.0)
             )
-            self.config["hysteresis_ratio"] = float(
-                np.clip(float(self.config.get("hysteresis_ratio", 0.65)), 0.3, 0.95)
+            config["hysteresis_ratio"] = float(
+                np.clip(float(config.get("hysteresis_ratio", 0.65)), 0.3, 0.95)
             )
-            self.config["max_brightness_shift"] = int(
-                np.clip(int(self.config.get("max_brightness_shift", 35)), 0, 80)
+            config["max_brightness_shift"] = int(
+                np.clip(int(config.get("max_brightness_shift", 35)), 0, 80)
             )
-            self.config["min_area_ratio"] = float(np.clip(float(self.config["min_area_ratio"]), 0.001, 0.5))
-            self.config["rise_ms"] = int(np.clip(int(self.config["rise_ms"]), 10, 3000))
-            self.config["fall_ms"] = int(np.clip(int(self.config["fall_ms"]), 10, 5000))
-            self.config["edge_blur"] = int(np.clip(int(self.config["edge_blur"]), 1, 31)) | 1
-            self.config["pixel_on_threshold"] = float(
-                np.clip(float(self.config.get("pixel_on_threshold", 0.35)), 0.05, 0.95)
+            config["min_area_ratio"] = float(np.clip(float(config["min_area_ratio"]), 0.001, 0.5))
+            config["rise_ms"] = int(np.clip(int(config["rise_ms"]), 10, 3000))
+            config["fall_ms"] = int(np.clip(int(config["fall_ms"]), 10, 5000))
+            config["edge_blur"] = int(np.clip(int(config["edge_blur"]), 1, 31)) | 1
+            config["pixel_on_threshold"] = float(
+                np.clip(float(config.get("pixel_on_threshold", 0.35)), 0.05, 0.95)
             )
-            self.config["edge_min_brightness"] = float(
-                np.clip(float(self.config.get("edge_min_brightness", 0.28)), 0.05, 0.9)
+            config["edge_min_brightness"] = float(
+                np.clip(float(config.get("edge_min_brightness", 0.28)), 0.05, 0.9)
             )
-            self.config["depth_gradient_pixels"] = float(
-                np.clip(float(self.config.get("depth_gradient_pixels", 6.0)), 1.0, 12.0)
+            config["depth_gradient_pixels"] = float(
+                np.clip(float(config.get("depth_gradient_pixels", 6.0)), 1.0, 12.0)
             )
-            self.config["output_cutoff"] = float(
-                np.clip(float(self.config.get("output_cutoff", 0.10)), 0.0, 0.5)
+            config["output_cutoff"] = float(
+                np.clip(float(config.get("output_cutoff", 0.10)), 0.0, 0.5)
             )
-            self.config["gamma"] = float(np.clip(float(self.config["gamma"]), 0.4, 3.0))
-            self.config["max_level"] = int(np.clip(int(self.config["max_level"]), 1, 15))
-            self.config["stationary_timeout_seconds"] = float(
-                np.clip(float(self.config.get("stationary_timeout_seconds", 8.0)), 3.0, 120.0)
+            config["gamma"] = float(np.clip(float(config["gamma"]), 0.4, 3.0))
+            config["max_level"] = int(np.clip(int(config["max_level"]), 1, 15))
+            config["stationary_timeout_seconds"] = float(
+                np.clip(float(config.get("stationary_timeout_seconds", 8.0)), 3.0, 120.0)
             )
-            self.config["stationary_motion_ratio"] = float(
-                np.clip(float(self.config.get("stationary_motion_ratio", 0.006)), 0.0005, 0.1)
+            config["stationary_motion_ratio"] = float(
+                np.clip(float(config.get("stationary_motion_ratio", 0.006)), 0.0005, 0.1)
             )
-            self.config["stationary_iou"] = float(
-                np.clip(float(self.config.get("stationary_iou", 0.92)), 0.5, 0.999)
+            config["stationary_iou"] = float(
+                np.clip(float(config.get("stationary_iou", 0.92)), 0.5, 0.999)
             )
-            self.config["stationary_decay_multiplier"] = float(
-                np.clip(float(self.config.get("stationary_decay_multiplier", 2.0)), 0.5, 10.0)
+            config["stationary_decay_multiplier"] = float(
+                np.clip(float(config.get("stationary_decay_multiplier", 2.0)), 0.5, 10.0)
             )
-            return dict(self.config)
+            config["background_learning_rate"] = float(
+                np.clip(float(config.get("background_learning_rate", 0.001)), 0.0, 1.0)
+            )
+            self.config = config
+            return dict(config)
 
     @staticmethod
     def _bbox_iou(a: tuple[int, int, int, int] | None, b: tuple[int, int, int, int]) -> float:

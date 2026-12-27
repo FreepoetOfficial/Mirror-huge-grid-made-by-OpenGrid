@@ -39,6 +39,30 @@ def control_service(command: str) -> None:
     subprocess.run(["systemctl", command, TARGET_SERVICE], check=True)
 
 
+def check_once() -> None:
+    try:
+        temperature_c = read_temperature_c()
+        paused_by_guard = PAUSED_MARKER.exists()
+        if paused_by_guard and service_is_active():
+            # Someone started the service by hand. Forget the pause, or the
+            # guard would never stop it again however hot the Pi gets.
+            logging.info("%s was started manually; monitoring it again", TARGET_SERVICE)
+            PAUSED_MARKER.unlink(missing_ok=True)
+            paused_by_guard = False
+        action = thermal_action(temperature_c, paused_by_guard)
+        if action == "pause" and service_is_active():
+            logging.warning("Temperature %.1fC: pausing %s", temperature_c, TARGET_SERVICE)
+            # Mark first: a stop without a marker would never be resumed.
+            PAUSED_MARKER.touch()
+            control_service("stop")
+        elif action == "resume":
+            logging.info("Temperature %.1fC: resuming %s", temperature_c, TARGET_SERVICE)
+            control_service("start")
+            PAUSED_MARKER.unlink(missing_ok=True)
+    except Exception:
+        logging.exception("Thermal guard check failed")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.info(
@@ -47,20 +71,7 @@ def main() -> None:
         RESUME_AT_C,
     )
     while True:
-        try:
-            temperature_c = read_temperature_c()
-            paused_by_guard = PAUSED_MARKER.exists()
-            action = thermal_action(temperature_c, paused_by_guard)
-            if action == "pause" and service_is_active():
-                logging.warning("Temperature %.1fC: pausing %s", temperature_c, TARGET_SERVICE)
-                control_service("stop")
-                PAUSED_MARKER.touch()
-            elif action == "resume":
-                logging.info("Temperature %.1fC: resuming %s", temperature_c, TARGET_SERVICE)
-                control_service("start")
-                PAUSED_MARKER.unlink(missing_ok=True)
-        except Exception:
-            logging.exception("Thermal guard check failed")
+        check_once()
         time.sleep(POLL_SECONDS)
 
 
